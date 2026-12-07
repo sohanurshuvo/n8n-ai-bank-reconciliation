@@ -1,0 +1,574 @@
+{
+  "name": "AI Bank Reconciliation Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "triggerOn": "specificFolder",
+        "folderToWatch": {
+          "__rl": true,
+          "value": "1ttjgSeV1UopCwh2pSOxwAdGID0RjSBE2",
+          "mode": "list",
+          "cachedResultName": "Bank_Statements_Inbox",
+          "cachedResultUrl": "https://drive.google.com/drive/folders/1ttjgSeV1UopCwh2pSOxwAdGID0RjSBE2"
+        },
+        "event": "fileCreated",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDriveTrigger",
+      "typeVersion": 1,
+      "position": [
+        -896,
+        0
+      ],
+      "id": "0e7b0df8-f76c-426b-bb69-0e8686eca9cd",
+      "name": "Google Drive Trigger",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "u6vy38Kxb3XvwiMB",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $json.id }}",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        -752,
+        0
+      ],
+      "id": "81fb0629-0432-4376-8461-abba1608ec88",
+      "name": "Download file",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "u6vy38Kxb3XvwiMB",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        -624,
+        0
+      ],
+      "id": "48dfc18c-bdfd-4d96-af3f-60fb788eb287",
+      "name": "Extract from File"
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "bank_rows",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        -464,
+        0
+      ],
+      "id": "f978ffea-2df6-4e78-aead-c55d7b2cb2f0",
+      "name": "Aggregate"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1aPLlEUmCp7XEc_4TPUoPSEKSFHzklXM6Ihbwy4ibltw",
+          "mode": "list",
+          "cachedResultName": "AI_Bank_Reconciliation",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1aPLlEUmCp7XEc_4TPUoPSEKSFHzklXM6Ihbwy4ibltw/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Internal_Ledger",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1aPLlEUmCp7XEc_4TPUoPSEKSFHzklXM6Ihbwy4ibltw/edit#gid=0"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "Reconciled_Status ",
+              "lookupValue": "Pending"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -304,
+        0
+      ],
+      "id": "2c61e681-7de0-469f-b3a1-780c748f76e8",
+      "name": "Get row(s) in sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "252AkSOxIGUFBe41",
+          "name": "Google Sheets account 3"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "ledger_rows",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        -160,
+        0
+      ],
+      "id": "e5731ecf-0cc1-4367-b458-139cef7d15c2",
+      "name": "Aggregate1"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-3.5-flash-lite",
+          "mode": "list",
+          "cachedResultName": "Gemini 3.5 Flash Lite"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=You are an expert AI Bookkeeper performing bank reconciliation. Compare the Bank Statement transactions with the Internal Ledger entries and return ONLY a valid JSON array (no markdown formatting, no backticks).\n\nBank Statement Transactions:\n{{ JSON.stringify($('Aggregate').item.json.bank_rows) }}\n\nPending Internal Ledger Entries:\n{{ JSON.stringify($json.ledger_rows) }}\n\nRules for matching:\n1. \"Matched\": Vendor/party matches (even with bank abbreviations like AWS/Amazon, TechNova, Upwork, Adobe), dates are within 3 days, and the exact amount matches (Debit matches Expense, Credit matches Income).\n2. \"Discrepancy\": Vendor/party and invoice/reference match, but the amount differs slightly (e.g., due to bank wire fees) or transaction direction (Debit vs Credit) is reversed. Explain the exact difference in \"ai_note\".\n3. \"Unmatched\": No corresponding entry exists in the Internal Ledger.\n\nReturn an array of objects with these exact keys:\n[\n  {\n    \"bank_tx_id\": \"BTX-001\",\n    \"tx_date\": \"YYYY-MM-DD\",\n    \"raw_description\": \"exact description from bank\",\n    \"clean_merchant\": \"clean vendor/client name\",\n    \"debit_amount\": 0,\n    \"credit_amount\": 0,\n    \"match_status\": \"Matched | Discrepancy | Unmatched\",\n    \"matched_ledger_id\": \"LED-XXX or None\",\n    \"ai_note\": \"brief explanation of match or issue\"\n  }\n]"
+            }
+          ]
+        },
+        "jsonOutput": true,
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        -16,
+        0
+      ],
+      "id": "224d8408-df7a-4637-bd35-cfc13db75568",
+      "name": "Message a model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "5XTeYzNMpCJY8w9F",
+          "name": "Google Gemini(PaLM) Api account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rawText = $input.first().json.content.parts[0].text;\nconst cleanJson = rawText.replace(/```json|```/g, '').trim();\nconst transactions = JSON.parse(cleanJson);\n\nreturn transactions.map(tx => ({ json: tx }));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        256,
+        0
+      ],
+      "id": "689f480d-30ba-4de1-8e2a-54df194bc424",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1aPLlEUmCp7XEc_4TPUoPSEKSFHzklXM6Ihbwy4ibltw",
+          "mode": "list",
+          "cachedResultName": "AI_Bank_Reconciliation",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1aPLlEUmCp7XEc_4TPUoPSEKSFHzklXM6Ihbwy4ibltw/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 2061114779,
+          "mode": "list",
+          "cachedResultName": "Bank_Transactions",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1aPLlEUmCp7XEc_4TPUoPSEKSFHzklXM6Ihbwy4ibltw/edit#gid=2061114779"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Bank_Tx_ID": "={{ $json.bank_tx_id }}",
+            "Tx_Date": "={{ $json.tx_date }}",
+            "Raw_Description": "={{ $json.raw_description }}",
+            "Clean_Merchant": "={{ $json.clean_merchant }}",
+            "Debit_Amount": "={{ $json.debit_amount }}",
+            "Credit_Amount": "={{ $json.credit_amount }}",
+            "Match_Status": "={{ $json.match_status }}",
+            "Matched_Ledger_ID": "={{ $json.matched_ledger_id }}",
+            "AI_Note": "={{ $json.ai_note }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Bank_Tx_ID",
+              "displayName": "Bank_Tx_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Tx_Date",
+              "displayName": "Tx_Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Raw_Description",
+              "displayName": "Raw_Description",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Clean_Merchant",
+              "displayName": "Clean_Merchant",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Debit_Amount",
+              "displayName": "Debit_Amount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Credit_Amount",
+              "displayName": "Credit_Amount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Match_Status",
+              "displayName": "Match_Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Matched_Ledger_ID",
+              "displayName": "Matched_Ledger_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "AI_Note",
+              "displayName": "AI_Note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        400,
+        0
+      ],
+      "id": "28b623e5-8234-4a62-8e77-5543622f6d22",
+      "name": "Append row in sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "252AkSOxIGUFBe41",
+          "name": "Google Sheets account 3"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "1aPLlEUmCp7XEc_4TPUoPSEKSFHzklXM6Ihbwy4ibltw",
+          "mode": "list",
+          "cachedResultName": "AI_Bank_Reconciliation",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1aPLlEUmCp7XEc_4TPUoPSEKSFHzklXM6Ihbwy4ibltw/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Internal_Ledger",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1aPLlEUmCp7XEc_4TPUoPSEKSFHzklXM6Ihbwy4ibltw/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Tx_ID": "={{ $json.Matched_Ledger_ID }}",
+            "Reconciled_Status ": "={{ $json.Match_Status }}"
+          },
+          "matchingColumns": [
+            "Tx_ID"
+          ],
+          "schema": [
+            {
+              "id": "Tx_ID",
+              "displayName": "Tx_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Date",
+              "displayName": "Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Party_Name",
+              "displayName": "Party_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Type ",
+              "displayName": "Type ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Amount",
+              "displayName": "Amount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Reference_Note",
+              "displayName": "Reference_Note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Reconciled_Status ",
+              "displayName": "Reconciled_Status ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        528,
+        0
+      ],
+      "id": "af3e3d8d-1043-42cf-843c-cfd33e175812",
+      "name": "Update row in sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "252AkSOxIGUFBe41",
+          "name": "Google Sheets account 3"
+        }
+      },
+      "onError": "continueErrorOutput"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Google Drive Trigger": {
+      "main": [
+        [
+          {
+            "node": "Download file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download file": {
+      "main": [
+        [
+          {
+            "node": "Extract from File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File": {
+      "main": [
+        [
+          {
+            "node": "Aggregate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate": {
+      "main": [
+        [
+          {
+            "node": "Get row(s) in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s) in sheet": {
+      "main": [
+        [
+          {
+            "node": "Aggregate1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate1": {
+      "main": [
+        [
+          {
+            "node": "Message a model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Append row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append row in sheet": {
+      "main": [
+        [
+          {
+            "node": "Update row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "4ab3898b-4af2-4da5-a36f-b1cfa0a7d2c2",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "630ebb02b28229d59a92aeac28002c2afcdab11f6e49e498982761147c999d80"
+  },
+  "nodeGroups": [],
+  "id": "DKUdMHgDRoGSTljl",
+  "tags": []
+}
